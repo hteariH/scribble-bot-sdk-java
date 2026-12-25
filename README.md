@@ -29,9 +29,9 @@ Java 17+.
 Gradle (Kotlin DSL):
 
 ```kotlin
-implementation("io.github.htearih.scribble:scribble-bot-sdk-spring-boot-starter:0.5.0")
+implementation("io.github.htearih.scribble:scribble-bot-sdk-spring-boot-starter:0.9.0")
 // or, without Spring:
-implementation("io.github.htearih.scribble:scribble-bot-sdk:0.5.0")
+implementation("io.github.htearih.scribble:scribble-bot-sdk:0.9.0")
 ```
 
 Maven:
@@ -40,14 +40,13 @@ Maven:
 <dependency>
     <groupId>io.github.htearih.scribble</groupId>
     <artifactId>scribble-bot-sdk-spring-boot-starter</artifactId>
-    <version>0.5.0</version>
+    <version>0.9.0</version>
 </dependency>
 ```
 
-`0.5.0` is the current release. `main` is at `0.9.0-SNAPSHOT`, matching upstream's `0.9.0`, and this
-README describes it: [memory](#memory), [menus, buttons and commands](#menus-buttons-and-commands),
-[grants](#grants), [canvas areas](#canvas-areas) and the [privacy policy](#privacy-policy) are new since
-`0.5.0`.
+`0.9.0` is the current release, matching upstream's `0.9.0`. New since `0.5.0`: [memory](#memory),
+[menus, buttons and commands](#menus-buttons-and-commands), [grants](#grants),
+[canvas areas](#canvas-areas) and the [privacy policy](#privacy-policy).
 
 ## What the Bot API is
 
