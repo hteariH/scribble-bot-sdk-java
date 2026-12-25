@@ -20,10 +20,16 @@ public enum AnimationMode {
     RANDOM("random"),
 
     /**
-     * The frame selected by the room's last dice roll ({@link ScratchpadRollMessage}), the same for
-     * everyone: {@code frames[floor(roll * frames.size())]}.
+     * The frame selected by the last dice roll of the layer's animation group, the same for everyone:
+     * {@code frames[floor(playhead * frames.size())]}.
      */
-    ROLL("roll");
+    ROLL("roll"),
+
+    /**
+     * The frame the bot shows with {@link SetPlayhead}, the same for everyone. Each such layer has a
+     * playhead of its own.
+     */
+    MANUAL("manual");
 
     private final String wire;
 

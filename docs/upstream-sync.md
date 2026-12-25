@@ -79,9 +79,9 @@ the spec:
 
 | Upstream change | Lands in |
 | --- | --- |
-| Trigger payload fields, names, optionality | `bot/model/Trigger.java` and its subtypes, `bot/Addressed.java` |
-| A new trigger type | a `Trigger` subtype + `@JsonSubTypes` on `Trigger`, `ScribblePubBot.dispatch` |
-| New or changed actions | `bot/model/Action.java`, `bot/model/AddMessage.java`, `HookResponse` |
+| Trigger payload fields, names, optionality | `bot/model/Trigger.java` and its subtypes, `bot/model/TriggerContext.java`, `bot/Addressed.java` |
+| A new trigger type | a `Trigger` subtype + `@JsonSubTypes` on `Trigger`, a `*Handler`, `ScribblePubBot.dispatch`, `ScribbleAutoConfiguration` |
+| New or changed actions | `bot/model/Action.java` and its subtypes, `HookResponse` |
 | Outbound payload rules the platform enforces | `bot/Validation.java` |
 | Signature header, algorithm, signed bytes | `bot/security/WebhookSignature.java` |
 | Registration payload or endpoint | `bot/model/RegisterWebhookPayload.java`, `ScribblePubBot` |

@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.htearih.scribble.bot.model.Action;
-import io.github.htearih.scribble.bot.model.AddMessage;
+import io.github.htearih.scribble.bot.model.PutMessage;
 import io.github.htearih.scribble.bot.model.ChatAddressedTrigger;
 import io.github.htearih.scribble.bot.model.DefaultLayers;
 import io.github.htearih.scribble.bot.model.HookResponse;
@@ -43,15 +43,15 @@ class ScribblePubBotTest {
             .build();
 
     @Test
-    void answersAnAddressedMessageWithASingleChatAddMessageAction() {
+    void answersAnAddressedMessageWithASingleChatPutMessageAction() {
         bot.onAddressed(addressed -> "hi there");
 
         var result = deliver(TAGGED);
 
         assertThat(result.status()).isEqualTo(200);
-        assertThat(actions(result)).containsExactly(new AddMessage("hi there"));
+        assertThat(actions(result)).containsExactly(new PutMessage("hi there"));
         assertThat(new String(bot.toJson(result.body()), StandardCharsets.UTF_8))
-                .isEqualTo("{\"actions\":[{\"type\":\"chat.addMessage\",\"text\":\"hi there\"}]}");
+                .isEqualTo("{\"actions\":[{\"type\":\"chat.putMessage\",\"text\":\"hi there\"}]}");
     }
 
     @Test
@@ -131,11 +131,11 @@ class ScribblePubBotTest {
                         .body())
                 .actions();
 
-        assertThat(((AddMessage) actions.get(0)).replyTo()).isEqualTo(OutboundReplyTarget.to(42));
+        assertThat(((PutMessage) actions.get(0)).replyTo()).isEqualTo(OutboundReplyTarget.to(42));
 
         // The default stays a standalone message, as rooms behaved before replies existed.
         bot.onAddressed(addressed -> "hi there");
-        assertThat(((AddMessage) actions(deliver(TAGGED)).get(0)).replyTo()).isNull();
+        assertThat(((PutMessage) actions(deliver(TAGGED)).get(0)).replyTo()).isNull();
     }
 
     @Test
@@ -287,7 +287,7 @@ class ScribblePubBotTest {
     void rejectsAHandlerThatReturnsAnUnsendableAction() {
         // Both a messageId and a localId: the platform would reject it, so the SDK does first.
         bot.onChatAddressed(trigger ->
-                List.of(new AddMessage("hi", null, new OutboundReplyTarget(1L, 2L, null, null))));
+                List.of(new PutMessage("hi", null, new OutboundReplyTarget(1L, 2L, null, null))));
 
         assertThat(deliver(TAGGED).status()).isEqualTo(500);
     }
@@ -295,12 +295,12 @@ class ScribblePubBotTest {
     @Test
     void answersAHookWithDrawingActions() {
         var line = PutObject.onFrame(1, DefaultLayers.FOREGROUND_FRAME_ID, 0xff0000ff, 2, List.of(1.0, 2.0));
-        bot.onChatAddressed(trigger -> List.of(Action.addMessage("look"), line));
+        bot.onChatAddressed(trigger -> List.of(Action.putMessage("look"), line));
 
         var result = deliver(TAGGED);
 
         assertThat(result.status()).isEqualTo(200);
-        assertThat(actions(result)).containsExactly(new AddMessage("look"), line);
+        assertThat(actions(result)).containsExactly(new PutMessage("look"), line);
     }
 
     @Test
@@ -314,15 +314,15 @@ class ScribblePubBotTest {
 
     @Test
     void theTypedHandlerWinsOverTheCatchAll() {
-        bot.onHook(trigger -> List.of(Action.addMessage("catch-all")));
-        bot.onChatAddressed(trigger -> List.of(Action.addMessage("room=" + trigger.room())));
+        bot.onHook(trigger -> List.of(Action.putMessage("catch-all")));
+        bot.onChatAddressed(trigger -> List.of(Action.putMessage("room=" + trigger.room())));
 
         assertThat(text(deliver(TAGGED))).isEqualTo("room=Main");
     }
 
     @Test
     void theCatchAllSeesTheTriggerDirectly() {
-        bot.on(ScribblePubBot.HOOK_EVENT, trigger -> List.of(Action.addMessage("room=" + trigger.room())));
+        bot.on(ScribblePubBot.HOOK_EVENT, trigger -> List.of(Action.putMessage("room=" + trigger.room())));
 
         assertThat(text(deliver(TAGGED))).isEqualTo("room=Main");
     }
@@ -356,7 +356,7 @@ class ScribblePubBotTest {
     }
 
     private static String text(HookResult result) {
-        return ((AddMessage) actions(result).get(0)).text();
+        return ((PutMessage) actions(result).get(0)).text();
     }
 
     private static byte[] bytes(String value) {

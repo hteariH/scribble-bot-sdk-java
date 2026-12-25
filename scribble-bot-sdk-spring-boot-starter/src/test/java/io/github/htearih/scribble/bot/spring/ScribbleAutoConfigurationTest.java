@@ -6,15 +6,20 @@ import io.github.htearih.scribble.bot.HookHandler;
 import io.github.htearih.scribble.bot.AddressedHandler;
 import io.github.htearih.scribble.bot.ChatAddressedHandler;
 import io.github.htearih.scribble.bot.ScribblePubBot;
+import io.github.htearih.scribble.bot.SpResyncHandler;
 import io.github.htearih.scribble.bot.model.Action;
-import io.github.htearih.scribble.bot.model.AddMessage;
+import io.github.htearih.scribble.bot.model.PutMessage;
 import io.github.htearih.scribble.bot.model.OutboundReplyTarget;
 import io.github.htearih.scribble.bot.model.HookResponse;
+import io.github.htearih.scribble.bot.model.PrivacyPolicyPayload;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -80,7 +85,7 @@ class ScribbleAutoConfigurationTest {
             assertThat(result.status()).isEqualTo(200);
             assertThat(((HookResponse) result.body()).actions())
                     // the handle was stripped before the handler saw the text
-                    .containsExactly(new AddMessage("you said: hello"));
+                    .containsExactly(new PutMessage("you said: hello"));
         });
     }
 
@@ -89,7 +94,7 @@ class ScribbleAutoConfigurationTest {
         enabled().withUserConfiguration(Addressed.class, ChatAddressed.class).run(context -> {
             var result = deliver(context.getBean(ScribblePubBot.class));
 
-            assertThat(((HookResponse) result.body()).actions()).containsExactly(new AddMessage("low level"));
+            assertThat(((HookResponse) result.body()).actions()).containsExactly(new PutMessage("low level"));
         });
     }
 
@@ -100,7 +105,7 @@ class ScribbleAutoConfigurationTest {
 
             // chat.addressed still goes to the specific handler; "hook" only catches what is left.
             assertThat(((HookResponse) result.body()).actions())
-                    .containsExactly(new AddMessage("you said: hello"));
+                    .containsExactly(new PutMessage("you said: hello"));
         });
     }
 
@@ -113,7 +118,7 @@ class ScribbleAutoConfigurationTest {
                     assertThat(bot.replyInThread()).isTrue();
 
                     var actions = ((HookResponse) deliver(bot).body()).actions();
-                    assertThat(((AddMessage) actions.get(0)).replyTo())
+                    assertThat(((PutMessage) actions.get(0)).replyTo())
                             .isEqualTo(OutboundReplyTarget.to(42));
                 });
     }
@@ -129,6 +134,60 @@ class ScribbleAutoConfigurationTest {
         enabled().withPropertyValues("scribble.public-url=https://bots.example.com/webhook")
                 // the registrar is an ApplicationRunner, so it does not call out during this test
                 .run(context -> assertThat(context).hasSingleBean(ScribbleWebhookRegistrar.class));
+    }
+
+    @Test
+    void thePrivacyPolicyIsDeclaredOnlyWhenItHasAUrl() {
+        enabled().run(context -> assertThat(context).doesNotHaveBean(ScribblePrivacyPolicyRegistrar.class));
+
+        enabled().withPropertyValues(
+                        "scribble.base-url=http://127.0.0.1:1",
+                        "scribble.privacy-policy.url=https://bots.example.com/privacy",
+                        "scribble.privacy-policy.ai-provider=Anthropic",
+                        "scribble.privacy-policy.trains-on-messages=false")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ScribblePrivacyPolicyRegistrar.class);
+                    assertThat(context.getBean(ScribbleProperties.class).getPrivacyPolicy().toPayload())
+                            .isEqualTo(new PrivacyPolicyPayload(
+                                    "https://bots.example.com/privacy", "Anthropic", null, false));
+                    // Nothing listens there; a failed call must not take the application down.
+                    context.getBean(ScribblePrivacyPolicyRegistrar.class).run(null);
+                });
+    }
+
+    @Test
+    void aBlankPrivacyPolicyUrlDoesNotRemoveTheOneThePlatformHas() throws IOException {
+        var calls = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            enabled().withPropertyValues(
+                            "scribble.base-url=http://127.0.0.1:" + server.getAddress().getPort(),
+                            "scribble.privacy-policy.url=")
+                    .run(context -> context.getBean(ScribblePrivacyPolicyRegistrar.class).run(null));
+        } finally {
+            server.stop(0);
+        }
+        assertThat(calls).hasValue(0);
+    }
+
+    @Test
+    void aHandlerForAnotherTriggerIsEnoughOnItsOwn() {
+        enabled().withUserConfiguration(Resync.class).run(context -> {
+            var bot = context.getBean(ScribblePubBot.class);
+            var body = """
+                    {"trigger":{"type":"sp.resync","room":"Main","timestamp":1,"directUrl":"https://eu.scribble.pub",\
+                    "spSession":1,"triggerId":"t1","attempt":1,"reason":"cleared"}}""".getBytes(StandardCharsets.UTF_8);
+
+            var result = bot.handleHook(body, bot.signature().sign(body));
+
+            assertThat(((HookResponse) result.body()).actions()).containsExactly(Action.setMenu());
+        });
     }
 
     @Test
@@ -169,7 +228,16 @@ class ScribbleAutoConfigurationTest {
 
         @Bean
         ChatAddressedHandler chatAddressedHandler() {
-            return trigger -> List.<Action>of(Action.addMessage("low level"));
+            return trigger -> List.<Action>of(Action.putMessage("low level"));
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class Resync {
+
+        @Bean
+        SpResyncHandler spResyncHandler() {
+            return trigger -> List.<Action>of(Action.setMenu());
         }
     }
 
@@ -178,7 +246,7 @@ class ScribbleAutoConfigurationTest {
 
         @Bean
         HookHandler hookHandler() {
-            return trigger -> List.<Action>of(Action.addMessage("catch-all"));
+            return trigger -> List.<Action>of(Action.putMessage("catch-all"));
         }
     }
 }

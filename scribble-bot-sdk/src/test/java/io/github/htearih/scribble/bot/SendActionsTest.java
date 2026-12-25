@@ -50,14 +50,14 @@ class SendActionsTest {
         var lastBody = new AtomicReference<String>();
         serverA = jsonServer(200, "{}", lastExchange, lastBody, new AtomicInteger());
 
-        bot(url(serverA)).sendActions("main", List.of(Action.addMessage("hi there")));
+        bot(url(serverA)).sendActions("main", List.of(Action.putMessage("hi there")));
 
         var exchange = lastExchange.get();
         assertThat(exchange.getRequestMethod()).isEqualTo("POST");
         assertThat(exchange.getRequestURI().getPath()).isEqualTo("/api/v0/room/main/actions");
         assertThat(exchange.getRequestHeaders().getFirst("Authorization")).isEqualTo("Bearer " + TOKEN);
         assertThat(exchange.getRequestHeaders().getFirst("Content-Type")).isEqualTo("application/json");
-        assertThat(lastBody.get()).isEqualTo("{\"actions\":[{\"type\":\"chat.addMessage\",\"text\":\"hi there\"}]}");
+        assertThat(lastBody.get()).isEqualTo("{\"actions\":[{\"type\":\"chat.putMessage\",\"text\":\"hi there\"}]}");
     }
 
     @Test
@@ -65,7 +65,7 @@ class SendActionsTest {
         var lastExchange = new AtomicReference<HttpExchange>();
         serverA = jsonServer(200, "{}", lastExchange, new AtomicReference<>(), new AtomicInteger());
 
-        bot(url(serverA)).sendActions("room with spaces", List.of(Action.addMessage("hi")));
+        bot(url(serverA)).sendActions("room with spaces", List.of(Action.putMessage("hi")));
 
         assertThat(lastExchange.get().getRequestURI().getRawPath())
                 .isEqualTo("/api/v0/room/room%20with%20spaces/actions");
@@ -76,7 +76,7 @@ class SendActionsTest {
         serverA = jsonServer(
                 403, "{\"error\":\"unknown room\"}", new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
 
-        assertThatThrownBy(() -> bot(url(serverA)).sendActions("main", List.of(Action.addMessage("hi"))))
+        assertThatThrownBy(() -> bot(url(serverA)).sendActions("main", List.of(Action.putMessage("hi"))))
                 .isInstanceOf(ScribblePubApiError.class)
                 .hasMessageContaining("403")
                 .satisfies(thrown -> {
@@ -90,7 +90,7 @@ class SendActionsTest {
     void refusesABlankRoomOrInvalidActions() {
         var bot = bot("http://127.0.0.1:1");
 
-        assertThatThrownBy(() -> bot.sendActions(" ", List.of(Action.addMessage("hi"))))
+        assertThatThrownBy(() -> bot.sendActions(" ", List.of(Action.putMessage("hi"))))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> bot.sendActions("main", null))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -110,7 +110,7 @@ class SendActionsTest {
         var delivery = ADDRESSED.formatted(url(serverB)).getBytes(StandardCharsets.UTF_8);
         bot.handleHook(delivery, bot.signature().sign(delivery));
 
-        bot.sendActions("main", List.of(Action.addMessage("hi")));
+        bot.sendActions("main", List.of(Action.putMessage("hi")));
 
         assertThat(hits.get()).isEqualTo(1);
         assertThat(lastExchange.get().getRequestURI().getPath()).isEqualTo("/api/v0/room/main/actions");
@@ -132,8 +132,8 @@ class SendActionsTest {
         });
 
         var bot = bot(url(serverA));
-        bot.sendActions("chaos", List.of(Action.addMessage("hi")));
-        bot.sendActions("chaos", List.of(Action.addMessage("hi again")));
+        bot.sendActions("chaos", List.of(Action.putMessage("hi")));
+        bot.sendActions("chaos", List.of(Action.putMessage("hi again")));
 
         assertThat(hitsA.get()).isEqualTo(1);
         assertThat(hitsB.get()).isEqualTo(2);

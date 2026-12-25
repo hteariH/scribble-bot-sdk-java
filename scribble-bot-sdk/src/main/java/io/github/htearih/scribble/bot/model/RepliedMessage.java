@@ -16,7 +16,7 @@ import io.github.htearih.scribble.bot.text.Runes;
  * {@link #quote()} rather than {@link String#substring}, or {@link Runes} directly.
  *
  * @param messageId the room-global ID of the replied-to message
- * @param localId   the {@link AddMessage#localId()} this bot posted the message under, or
+ * @param localId   the {@link PutMessage#localId()} this bot posted the message under, or
  *                  {@code null} when the message is not this bot's own. The key to look it up in
  *                  your own storage
  * @param username  the display name of the parent's author

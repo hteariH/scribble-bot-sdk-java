@@ -24,7 +24,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
     @JsonSubTypes.Type(value = ScratchpadSetLayerOrderMessage.class, name = ScratchpadSetLayerOrderMessage.TYPE),
     @JsonSubTypes.Type(value = ScratchpadRollMessage.class, name = ScratchpadRollMessage.TYPE),
     @JsonSubTypes.Type(value = ScratchpadObjectMessage.class, name = ScratchpadObjectMessage.TYPE),
-    @JsonSubTypes.Type(value = ScratchpadLastEventIdMessage.class, name = ScratchpadLastEventIdMessage.TYPE)
+    @JsonSubTypes.Type(value = ScratchpadLastEventIdMessage.class, name = ScratchpadLastEventIdMessage.TYPE),
+    @JsonSubTypes.Type(value = ScratchpadMemoryMessage.class, name = ScratchpadMemoryMessage.TYPE)
 })
 public sealed interface RoomMessage
         permits ScratchpadSessionMetaMessage,
@@ -33,6 +34,7 @@ public sealed interface RoomMessage
                 ScratchpadRollMessage,
                 ScratchpadObjectMessage,
                 ScratchpadLastEventIdMessage,
+                ScratchpadMemoryMessage,
                 UnknownRoomMessage {
 
     /** The wire discriminator, e.g. {@code sp.layer}. */

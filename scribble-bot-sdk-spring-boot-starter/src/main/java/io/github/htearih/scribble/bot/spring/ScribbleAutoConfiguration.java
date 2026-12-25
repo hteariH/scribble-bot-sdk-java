@@ -1,10 +1,15 @@
 package io.github.htearih.scribble.bot.spring;
 
 import io.github.htearih.scribble.bot.AddressedHandler;
+import io.github.htearih.scribble.bot.ButtonPressedHandler;
 import io.github.htearih.scribble.bot.ChatAddressedHandler;
+import io.github.htearih.scribble.bot.GrantRevokedHandler;
 import io.github.htearih.scribble.bot.HookHandler;
+import io.github.htearih.scribble.bot.PlayerMessagesHandler;
 import io.github.htearih.scribble.bot.ScribblePubBot;
+import io.github.htearih.scribble.bot.SpResyncHandler;
 import io.github.htearih.scribble.bot.json.Json;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -23,7 +28,7 @@ import tools.jackson.databind.ObjectMapper;
  * <p>Everything is conditional on {@code scribble.enabled=true}, so the starter can sit on the
  * classpath of an application that only sometimes talks to scribble.pub.
  *
- * <p>Supply a handler bean — one of:
+ * <p>Supply handler beans, at least one of:
  *
  * <ul>
  *   <li>{@link AddressedHandler} — the usual case: a message addressed to the bot in, one line of
@@ -31,8 +36,10 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>{@link ChatAddressedHandler} — the same trigger with everything on it, for answering in
  *       thread, quoting, or posting more than one message. Wins over an {@code AddressedHandler}
  *       when both are defined.
+ *   <li>{@link ButtonPressedHandler}, {@link SpResyncHandler}, {@link PlayerMessagesHandler} and
+ *       {@link GrantRevokedHandler} — one for each of the other triggers.
  *   <li>{@link HookHandler} — the catch-all, for triggers no specific handler claimed. It composes
- *       with the two above rather than replacing them, so a bot can answer chat messages and still
+ *       with those above rather than replacing them, so a bot can answer chat messages and still
  *       see whatever else arrives.
  * </ul>
  *
@@ -59,7 +66,11 @@ public class ScribbleAutoConfiguration {
             ObjectProvider<ObjectMapper> objectMappers,
             ObjectProvider<HookHandler> hookHandlers,
             ObjectProvider<ChatAddressedHandler> chatAddressedHandlers,
-            ObjectProvider<AddressedHandler> addressedHandlers) {
+            ObjectProvider<AddressedHandler> addressedHandlers,
+            ObjectProvider<ButtonPressedHandler> buttonPressedHandlers,
+            ObjectProvider<SpResyncHandler> spResyncHandlers,
+            ObjectProvider<PlayerMessagesHandler> playerMessagesHandlers,
+            ObjectProvider<GrantRevokedHandler> grantRevokedHandlers) {
 
         var builder = ScribblePubBot.builder()
                 .token(tokenProvider.getToken())
@@ -86,8 +97,22 @@ public class ScribbleAutoConfiguration {
         } else if (addressedHandler != null) {
             bot.onAddressed(addressedHandler);
         }
-        if (hookHandler == null && chatAddressedHandler == null && addressedHandler == null) {
-            log.warn("scribble.enabled=true but no AddressedHandler, ChatAddressedHandler or HookHandler bean"
+        buttonPressedHandlers.ifAvailable(bot::onButtonPressed);
+        spResyncHandlers.ifAvailable(bot::onSpResync);
+        playerMessagesHandlers.ifAvailable(bot::onPlayerMessages);
+        grantRevokedHandlers.ifAvailable(bot::onGrantRevoked);
+
+        var noHandler = Stream.of(
+                        hookHandlers,
+                        chatAddressedHandlers,
+                        addressedHandlers,
+                        buttonPressedHandlers,
+                        spResyncHandlers,
+                        playerMessagesHandlers,
+                        grantRevokedHandlers)
+                .allMatch(provider -> provider.getIfAvailable() == null);
+        if (noHandler) {
+            log.warn("scribble.enabled=true but no handler bean, such as an AddressedHandler,"
                     + " is defined; deliveries will be answered with HTTP 501");
         }
         return bot;
@@ -98,6 +123,14 @@ public class ScribbleAutoConfiguration {
     @ConditionalOnProperty(prefix = "scribble", name = "public-url")
     public ScribbleWebhookRegistrar scribbleWebhookRegistrar(ScribblePubBot bot, ScribbleProperties properties) {
         return new ScribbleWebhookRegistrar(bot, properties.getPublicUrl());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "scribble.privacy-policy", name = "url")
+    public ScribblePrivacyPolicyRegistrar scribblePrivacyPolicyRegistrar(
+            ScribblePubBot bot, ScribbleProperties properties) {
+        return new ScribblePrivacyPolicyRegistrar(bot, properties.getPrivacyPolicy().toPayload());
     }
 
     /**

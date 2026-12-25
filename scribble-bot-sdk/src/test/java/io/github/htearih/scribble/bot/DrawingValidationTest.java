@@ -119,7 +119,7 @@ class DrawingValidationTest {
                 .containsExactly("actions.1.type sp.checkSession must come before the other sp.* actions");
 
         // Chat actions don't count.
-        assertThat(Validation.actions(List.of(Action.addMessage("hi"), Action.checkSession(1), Action.removeObject(1))))
+        assertThat(Validation.actions(List.of(Action.putMessage("hi"), Action.checkSession(1), Action.removeObject(1))))
                 .isEmpty();
         assertThat(Validation.actions(List.of(Action.checkSession(0))))
                 .extracting(ValidationError::path)

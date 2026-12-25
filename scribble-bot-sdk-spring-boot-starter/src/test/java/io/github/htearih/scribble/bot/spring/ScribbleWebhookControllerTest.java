@@ -4,6 +4,7 @@ import io.github.htearih.scribble.bot.ScribblePubBot;
 import io.github.htearih.scribble.bot.security.WebhookSignature;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -35,14 +36,14 @@ class ScribbleWebhookControllerTest {
     }
 
     @Test
-    void answersAnAddressedMessageWithASingleChatAddMessageAction() {
+    void answersAnAddressedMessageWithASingleChatPutMessageAction() {
         bot.onAddressed(addressed -> "hi there");
 
         post(ADDRESSED)
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.actions.length()").isEqualTo(1)
-                .jsonPath("$.actions[0].type").isEqualTo("chat.addMessage")
+                .jsonPath("$.actions[0].type").isEqualTo("chat.putMessage")
                 .jsonPath("$.actions[0].text").isEqualTo("hi there");
     }
 
@@ -96,7 +97,7 @@ class ScribbleWebhookControllerTest {
         post(ADDRESSED)
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$.actions[0].type").isEqualTo("chat.addMessage")
+                .jsonPath("$.actions[0].type").isEqualTo("chat.putMessage")
                 .jsonPath("$.actions[0].text").isEqualTo(properties.getMessages().getTimeout());
     }
 
@@ -120,6 +121,29 @@ class ScribbleWebhookControllerTest {
         });
 
         post(ADDRESSED).expectStatus().is5xxServerError();
+    }
+
+    @Test
+    void doesNotApologiseToARoomWhereNobodyIsWaiting() {
+        bot.onPlayerMessages(trigger -> {
+            throw new IllegalStateException("database is down");
+        });
+        bot.onSpResync(trigger -> {
+            sleep(Duration.ofSeconds(5));
+            return List.of();
+        });
+
+        // A 500 is also what makes the platform send the messages again.
+        post(trigger("chat.playerMessages", "\"messages\":[]")).expectStatus().is5xxServerError();
+        post(trigger("sp.resync", "\"reason\":\"cleared\""))
+                .expectStatus().is5xxServerError()
+                .expectBody().jsonPath("$.error").isEqualTo("handler timed out");
+    }
+
+    private static String trigger(String type, String fields) {
+        return """
+                {"trigger":{"type":"%s","room":"main","timestamp":1779999999,"directUrl":"https://eu.scribble.pub",\
+                "spSession":1,"triggerId":"t1","attempt":1,%s}}""".formatted(type, fields);
     }
 
     private WebTestClient.ResponseSpec post(String body) {

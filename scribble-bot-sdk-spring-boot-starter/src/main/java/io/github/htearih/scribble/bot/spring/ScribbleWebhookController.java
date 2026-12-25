@@ -2,6 +2,7 @@ package io.github.htearih.scribble.bot.spring;
 
 import io.github.htearih.scribble.bot.HookResult;
 import io.github.htearih.scribble.bot.ScribblePubBot;
+import io.github.htearih.scribble.bot.model.ChatAddressedTrigger;
 import io.github.htearih.scribble.bot.model.HookResponse;
 import io.github.htearih.scribble.bot.security.WebhookSignature;
 import java.util.concurrent.TimeoutException;
@@ -24,8 +25,10 @@ import reactor.core.scheduler.Schedulers;
  * {@code scribble.reply-timeout}, and a slower answer is lost rather than delayed.
  *
  * <p>Status codes come from {@link ScribblePubBot#handleHook} (401 bad signature, 400 bad
- * JSON/payload). A handler that failed still comes back as a 200 with an apology by default
- * ({@code scribble.always-answer}), because a 5xx leaves the room with nothing at all.
+ * JSON/payload). A handler that failed a {@code chat.addressed} still comes back as a 200 with an apology
+ * by default ({@code scribble.always-answer}), because a 5xx leaves the person who wrote with nothing at
+ * all. The other triggers have nobody waiting, so their failures stay a 500 rather than a stray line in the
+ * room — which is also what makes the platform send a refused {@code chat.playerMessages} again.
  *
  * <p>The body is bound as {@code byte[]} deliberately: the signature covers the exact bytes that
  * were sent, and re-serialising a parsed object changes the whitespace enough to break every HMAC.
@@ -54,19 +57,25 @@ public class ScribbleWebhookController {
                 .onErrorResume(exception -> {
                     if (exception instanceof TimeoutException) {
                         log.warn("No answer within {} for a scribble.pub delivery", properties.getReplyTimeout());
-                        return Mono.just(say(properties.getMessages().getTimeout()));
+                        return Mono.just(isAddressed(body)
+                                ? say(properties.getMessages().getTimeout())
+                                : HookResult.failure(500, "handler timed out"));
                     }
                     log.error("The scribble.pub webhook failed", exception);
-                    return Mono.just(say(properties.getMessages().getError()));
+                    return Mono.just(HookResult.failure(500, "handler failed"));
                 })
-                .map(this::toResponse);
+                .map(result -> toResponse(result, body));
     }
 
-    private ResponseEntity<Object> toResponse(HookResult result) {
-        if (properties.isAlwaysAnswer() && result.status() == 500) {
+    private ResponseEntity<Object> toResponse(HookResult result, byte[] body) {
+        if (properties.isAlwaysAnswer() && result.status() == 500 && isAddressed(body)) {
             return ResponseEntity.ok(say(properties.getMessages().getError()).body());
         }
         return ResponseEntity.status(result.status()).body(result.body());
+    }
+
+    private boolean isAddressed(byte[] body) {
+        return ChatAddressedTrigger.TYPE.equals(bot.triggerType(body));
     }
 
     private HookResult say(String message) {

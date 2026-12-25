@@ -1,8 +1,8 @@
 package io.github.htearih.scribble.bot;
 
-import io.github.htearih.scribble.bot.model.AddMessage;
 import io.github.htearih.scribble.bot.model.ChatAddressedTrigger;
 import io.github.htearih.scribble.bot.model.OutboundReplyTarget;
+import io.github.htearih.scribble.bot.model.PutMessage;
 import io.github.htearih.scribble.bot.model.RepliedMessage;
 
 /**
@@ -23,6 +23,11 @@ import io.github.htearih.scribble.bot.model.RepliedMessage;
  *                         the target
  * @param replyTo          the replied-to message itself, or {@code null} when this is not a reply or
  *                         the target is no longer readable
+ * @param replyWithheld    whether it replies to a message left out because its author has not agreed to
+ *                         this AI bot
+ * @param privileged       whether the author has the "Bots: privileged user" permission in the room
+ * @param recipientKey     lets a message be shown to the author only — see
+ *                         {@link #whisper(String)}
  */
 public record Addressed(
         String room,
@@ -33,7 +38,25 @@ public record Addressed(
         String rawText,
         long timestamp,
         Long replyToMessageId,
-        RepliedMessage replyTo) {
+        RepliedMessage replyTo,
+        boolean replyWithheld,
+        boolean privileged,
+        String recipientKey) {
+
+    /** A message with none of what upstream added after 0.5.0, for tests that build one by hand. */
+    public Addressed(
+            String room,
+            String username,
+            String userId,
+            long messageId,
+            String text,
+            String rawText,
+            long timestamp,
+            Long replyToMessageId,
+            RepliedMessage replyTo) {
+        this(room, username, userId, messageId, text, rawText, timestamp, replyToMessageId, replyTo,
+                false, false, null);
+    }
 
     /** True when nothing was said beyond the handle itself. */
     public boolean isBare() {
@@ -42,12 +65,12 @@ public record Addressed(
 
     /** Whether this message is a reply, whatever became of the message it replies to. */
     public boolean isReply() {
-        return replyToMessageId != null;
+        return replyToMessageId != null || replyWithheld;
     }
 
     /**
      * Whether this is a reply to one of <em>this bot's</em> own messages — which is to say the
-     * replied-to message came back carrying the {@link AddMessage#localId()} the bot posted it under.
+     * replied-to message came back carrying the {@link PutMessage#localId()} the bot posted it under.
      *
      * <p>False for a reply to somebody else, and equally for a reply to a message this bot posted
      * without a local ID, since nothing then identifies it as the bot's.
@@ -62,13 +85,13 @@ public record Addressed(
     }
 
     /** Posts {@code text} as a plain message in the room, not attached to this one. */
-    public AddMessage say(String text) {
-        return new AddMessage(text);
+    public PutMessage say(String text) {
+        return new PutMessage(text);
     }
 
     /** Posts {@code text} as a reply to this message, so it lands in the same thread. */
-    public AddMessage replyWith(String text) {
-        return new AddMessage(text, null, OutboundReplyTarget.to(messageId));
+    public PutMessage replyWith(String text) {
+        return new PutMessage(text, null, OutboundReplyTarget.to(messageId));
     }
 
     /**
@@ -76,8 +99,21 @@ public record Addressed(
      * what was said. Falls back to a plain reply when the fragment cannot be found, so a missing
      * quote never costs the answer.
      */
-    public AddMessage replyQuoting(String text, String quote) {
-        return new AddMessage(text, null, OutboundReplyTarget.quoting(messageId, rawText, quote));
+    public PutMessage replyQuoting(String text, String quote) {
+        return new PutMessage(text, null, OutboundReplyTarget.quoting(messageId, rawText, quote));
+    }
+
+    /**
+     * Posts {@code text} so that only the author of this message sees it.
+     *
+     * @throws IllegalStateException when the platform sent no {@link #recipientKey()}, rather than
+     *                               letting everyone read it
+     */
+    public PutMessage whisper(String text) {
+        if (recipientKey == null) {
+            throw new IllegalStateException("no recipientKey came with this message");
+        }
+        return new PutMessage(text).withVisibleTo(recipientKey);
     }
 
     /** Builds the ergonomic view of a trigger, given the text with the bot's tag already stripped. */
@@ -91,6 +127,9 @@ public record Addressed(
                 trigger.text(),
                 trigger.timestamp(),
                 trigger.replyToMessageId(),
-                trigger.replyTo());
+                trigger.replyTo(),
+                trigger.replyWithheld(),
+                trigger.privileged(),
+                trigger.recipientKey());
     }
 }

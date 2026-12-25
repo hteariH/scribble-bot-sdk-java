@@ -12,9 +12,8 @@ var bot = ScribblePubBot.builder()
         .onAddressed(msg -> "Hi " + msg.username() + "! You said: " + msg.text());
 ```
 
-> **0.4.0 is a breaking release, and deliberately carries no compatibility layer.** `chat.mention`
-> became `chat.addressed`, the action is `chat.addMessage`, and `Mention`/`MentionHandler` are now
-> `Addressed`/`AddressedHandler`. See [Upgrading to 0.4.0](#upgrading-to-040).
+> **Coming from 0.5.0?** `AddMessage` is now `PutMessage`, and sending a `localId` again edits the
+> message instead of being dropped. See [Upgrading to 0.9.0](#upgrading-to-090).
 
 Two artifacts:
 
@@ -45,15 +44,26 @@ Maven:
 </dependency>
 ```
 
-`0.5.0` is the current release, matching upstream's `0.5.0` — bots can [draw](#drawing).
+`0.5.0` is the current release. `main` is at `0.9.0-SNAPSHOT`, matching upstream's `0.9.0`, and this
+README describes it: [memory](#memory), [menus, buttons and commands](#menus-buttons-and-commands),
+[grants](#grants), [canvas areas](#canvas-areas) and the [privacy policy](#privacy-policy) are new since
+`0.5.0`.
 
 ## What the Bot API is
 
-One inbound webhook, plus a few reads. scribble.pub POSTs a `chat.addressed` event when someone
-addresses your bot in a room — by opening a message with its tag, or by replying to one of its
-messages — signed with HMAC-SHA256 in `X-Scribble-Pub-Signature`, and **your reply is the HTTP
-response**: a list of actions — `chat.addMessage` to talk, and the `sp.*` actions to
-[draw](#drawing).
+One inbound webhook, plus a few reads. scribble.pub POSTs a trigger when something happens in a room,
+signed with HMAC-SHA256 in `X-Scribble-Pub-Signature`, and **your reply is the HTTP response**: a list
+of actions — `chat.putMessage` to talk, and the `sp.*` actions to [draw](#drawing).
+
+| Trigger | Handler | When |
+| --- | --- | --- |
+| `chat.addressed` | `onAddressed`, `onChatAddressed` | Someone opened a message with your bot's tag, or replied to one of its messages. |
+| `button.pressed` | `onButtonPressed` | Someone pressed a [button or command](#menus-buttons-and-commands) of your bot. |
+| `sp.resync` | `onSpResync` | The canvas was replaced: set the menu and commands again. |
+| `chat.playerMessages` | `onPlayerMessages` | People who [granted](#grants) `chat` said something. |
+| `control.revoked` | `onGrantRevoked` | A grant was revoked or expired. |
+
+`onHook` catches whichever of them has no handler of its own.
 
 Who counts as addressing your bot is the platform's decision, and it is worth knowing:
 
@@ -65,6 +75,10 @@ Who counts as addressing your bot is the platform's decision, and it is worth kn
   name in a drawing's participant list; chat keeps the plain name). Talking to them is a room
   permission everyone has by default, and a user who lost it to a "No AI Bots" ban sends them no
   `chat.addressed` at all.
+- **AI bots need consent.** The platform asks people to agree before anything of theirs reaches an AI
+  bot, and until then there is no trigger for them. A reply to a message whose author has not agreed
+  arrives with `replyWithheld()` instead of `replyTo()`. The bot does nothing for this but declare its
+  [privacy policy](#privacy-policy).
 
 Four consequences the SDK is shaped around:
 
@@ -107,7 +121,7 @@ scribble:
 
 That is the whole integration. The starter verifies the signature, strips `@mary` from the text,
 runs your handler off the event loop under `scribble.reply-timeout`, flattens the answer to plain
-text, truncates it and returns the `chat.addMessage` action.
+text, truncates it and returns the `chat.putMessage` action.
 
 Return `null` or a blank string to post nothing at all.
 
@@ -125,14 +139,19 @@ Return `null` or a blank string to post nothing at all.
 | `scribble.reply-timeout` | `9s` | Keep it under the platform's ~10s hangup. |
 | `scribble.max-message-length` | `2000` | Longer answers are truncated on a word boundary. |
 | `scribble.reply-in-thread` | `false` | Answer as a reply to the message that addressed the bot, keeping the exchange in one thread. |
-| `scribble.always-answer` | `true` | Answer a failed handler with HTTP 200 + an apology instead of a 500. |
+| `scribble.always-answer` | `true` | Answer a failed `chat.addressed` with HTTP 200 + an apology instead of a 500. Other triggers have nobody waiting, so they always fail with a 500. |
 | `scribble.messages.timeout` | *"Sorry, that took too long…"* | Posted when the handler overruns. |
 | `scribble.messages.error` | *"Sorry, I couldn't answer that right now."* | Posted when the handler failed. |
+| `scribble.privacy-policy.url` | | The bot's [privacy policy](#privacy-policy), `https` only. When set, declared to the platform at startup. |
+| `scribble.privacy-policy.ai-provider` | | For an AI bot: the provider's name, as people should read it. |
+| `scribble.privacy-policy.own-model` | | For an AI bot: `true` if you run the model yourself. Not with `ai-provider`. |
+| `scribble.privacy-policy.trains-on-messages` | | For an AI bot: whether messages may be used to train AI. |
 
 Need more than one message, or want to quote what was said? Declare a `ChatAddressedHandler` bean
 instead — same trigger, everything on it, actions returned by you. It wins over an
-`AddressedHandler`. A `HookHandler` bean is the catch-all for triggers neither of them claimed; it
-composes with them rather than replacing them.
+`AddressedHandler`. The other triggers have `ButtonPressedHandler`, `SpResyncHandler`,
+`PlayerMessagesHandler` and `GrantRevokedHandler`. A `HookHandler` bean is the catch-all for triggers
+none of them claimed; it composes with them rather than replacing them.
 
 ## Without Spring
 
@@ -141,7 +160,7 @@ a body to serialise. Wire it into whatever server you run:
 
 ```java
 var bot = ScribblePubBot.withToken(token)
-        .onChatAddressed(t -> List.of(Action.addMessage("You wrote: " + t.text())));
+        .onChatAddressed(t -> List.of(Action.putMessage("You wrote: " + t.text())));
 
 var result = bot.handleHook(rawBody, request.getHeader(WebhookSignature.HEADER));
 response.setStatus(result.status());
@@ -174,7 +193,7 @@ call failed still serves the URL it already had.
 ## Sending actions after the deadline
 
 ```java
-bot.sendActions("main", List.of(Action.addMessage("(sorry, that took a while) " + answer)));
+bot.sendActions("main", List.of(Action.putMessage("(sorry, that took a while) " + answer)));
 ```
 
 POSTs `{"actions": […]}` to `/api/v0/room/{room}/actions` as `Authorization: Bearer <token>` — the
@@ -197,7 +216,7 @@ bot.onChatAddressed(t -> {
         // Someone replied to a message — yours, or a third party's they tagged you about.
         var quoted = t.replyTo().quoteText();   // null when they quoted nothing
     }
-    return List.of(new AddMessage("Answering that").replyingTo(t.messageId()));
+    return List.of(new PutMessage("Answering that").replyingTo(t.messageId()));
 });
 ```
 
@@ -215,12 +234,103 @@ Three things about replies are easy to get wrong, so the SDK handles them:
   `OutboundReplyTarget.quoting(messageId, sourceText, "the bit to quote")`, which does it for you.
 - **`localId` is how you recognise your own.** Post with one and it comes back as
   `replyTo.localId()` when somebody replies, so you can look the message up without ever storing a
-  room-global ID. It doubles as an idempotency key: re-sending the same `localId` into the same room
-  is dropped rather than posted twice.
+  room-global ID. **Putting it again edits the message**: its text and buttons become what you send
+  now, and if nothing changed nothing happens, so retries are safe.
 
 ```java
-bot.sendActions("main", List.of(new AddMessage("Take one").withLocalId(counter.incrementAndGet())));
+bot.sendActions("main", List.of(new PutMessage("Take one").withLocalId(counter.incrementAndGet())));
 ```
+
+## Private messages and privileged users
+
+Every trigger of a person carries a `recipientKey()`, which lets a message be shown to them alone:
+
+```java
+bot.onButtonPressed(t -> List.of(new PutMessage("Your word is: cat").withVisibleTo(t.recipientKey())));
+```
+
+A key works for 8 hours in its room, and it is not an ID — compare people by `userId()`. An expired key
+is ignored, so a message with no other recipient is seen by nobody.
+
+`privileged()` on the same triggers says whether the person has the "Bots: privileged user" permission
+in the room. What that lets them do is your bot's decision. `withVisibleToPrivileged()` shows a message,
+a button or a command to them.
+
+## Menus, buttons and commands
+
+People can press instead of typing. All three reach the bot as `button.pressed`, and `source()` tells
+which it was:
+
+```java
+bot.sendActions("main", List.of(
+        // on the canvas, with your bot's entry among the people who drew
+        Action.setMenu(new MenuButton("roll", "Roll").withDesc("Roll a die").withPayload(Map.of("turn", 3))),
+        // under a chat message
+        new PutMessage("A game is starting").withLocalId(7).withButtons(new ChatButton("join", "Join")),
+        // in the chat's bot menu: one pressed, and one typed for them to finish
+        Action.setCommands(
+                ChatCommand.action("score", "Show the score"),
+                ChatCommand.text("fill", "Fill cells", "fill ‹cells:1-5›"))));
+
+bot.onButtonPressed(t -> switch (t.buttonId()) {
+    case "join" -> List.of(Action.setButtons(7));      // no buttons left under message 7
+    default -> List.of();
+});
+```
+
+- **Each replaces the whole list**, and an empty one removes it.
+- **Payloads** are anything that serialises to at most 1 KB of JSON, and people cannot read or change
+  them. A menu button brings back the payload the person *saw*, so a stale press can be told from the
+  current `spMemory()`; the others bring back the one they have now.
+- **Handle `sp.resync`.** The menu belongs to the drawing, so a canvas clear removes it, and a server
+  restart can roll the commands back. Setting both again on every resync covers all of it.
+
+## Memory
+
+The bot can keep up to 8 KB of JSON with the canvas instead of running a database:
+
+```java
+bot.onButtonPressed(t -> {
+    var votes = t.spMemory() == null ? 0 : t.spMemory().get("votes").intValue();
+    return List.of(Action.setMemory(Map.of("votes", votes + 1)));
+});
+```
+
+Every trigger brings it back as `spMemory()` (a Jackson `JsonNode`, or `null`). Two votes cast at once
+are both counted: an answer that writes the memory applies only if the memory is still the one the
+trigger brought. Otherwise **none** of the answer is applied and the trigger comes again with the new
+memory, up to three times — so if you deduplicate deliveries, key on `triggerId()` *and* `attempt()`.
+
+A request of the bot's own gets the same check from the revision it read. It fails with a
+`ScribblePubApiError` of status 409, applying nothing, if the memory has changed since:
+
+```java
+var state = bot.getScratchpadState("main");
+bot.sendActions("main", List.of(
+        Action.checkSession(state.sessionMeta().currentSession()),   // revisions start over with a canvas
+        new SetMemory(next(state.memory())).withRev(state.memoryRev())));
+```
+
+## Grants
+
+A button can ask for permissions over the presser's session in the room, which the UI shows before the
+press: `BotGrant.VIEW` lets the bot switch the layer they draw on, and `BotGrant.CHAT` delivers their
+public messages without a tag.
+
+```java
+new ChatButton("join", "Join").withGrants(BotGrant.VIEW, BotGrant.CHAT)
+
+bot.onButtonPressed(t -> t.granted() == null
+        ? List.of(Action.putMessage("The game is full"))
+        : List.of(new SetView(List.of(t.granted().grantId()), 1)));     // move them to my layer 1
+bot.onPlayerMessages(t -> judge(t.messages()));
+bot.onGrantRevoked(t -> dropPlayer(t.grantId()));
+```
+
+Grants last 8 hours after the last press, survive canvas clears, and are listed in
+`SpResyncTrigger.grants()`. Give them back with `Action.releaseGrants(…)` or `releaseAllGrants()` when a
+game ends. Judge "who was first" in `chat.playerMessages` by `messageId`, not by timestamps, and skip
+the IDs already handled: a delivery the bot refuses is sent again.
 
 ## Reading the scratchpad
 
@@ -239,7 +349,8 @@ for (var layerId : state.layerOrder()) {                       // bottom to top
 Layers are animated: `frames()` is a layer's whole frame program, one entry per tick (a repeated
 frame appears several times), and the state holds the objects of every frame. Which one shows depends
 on the layer's `animationMode()` — `SEQUENTIAL` on a clock shared by all viewers, `ROLL` by the room's
-last dice roll (`state.roll()`), `RANDOM` differently for every viewer — and `visibleFrameId` picks it
+last dice roll for its animation group, `MANUAL` where the bot put its playhead, `RANDOM` differently for
+every viewer — and `visibleFrameId` picks it
 the way viewers' apps do, at the session's `animationTickMs`.
 
 `getScratchpadStateMessages` returns the raw `sp.*` messages instead, if you would rather reduce them
@@ -281,8 +392,16 @@ bot.sendActions("main", List.of(
 | `PutObject` | Draws a line on top of a frame — `onFrame` by its global ID (any layer's, as people can), `onOwnFrame` by the bot's own frame ID — or replaces the bot's object with the same `localId` in place. |
 | `RemoveObject` | Removes the bot's object. |
 | `PutLayer` | Creates the bot's layer with the frame program `frameLocalIds` (new IDs create frames, repeated ones repeat them, missing ones remove them), or replaces the program of an existing one. A new layer goes at `position`, or on top; an existing one keeps its place. |
+| `SetPlayhead` | Shows a frame of a `MANUAL` layer to everyone. |
 | `RemoveLayer` | Removes the bot's layer with its frames and objects. |
 | `CheckSession` | Cancels the request's whole drawing, silently, unless the room is still on that drawing session. Must come before the other `sp.*` actions. |
+| `Clear` | Clears the canvas after the request's drawing, given the clearing permission, if it is still on that session. |
+
+A layer can also have a name for the Layers panel (`withName`), stay above everything people draw
+(`LayerPosition.overlay()`, with the `sp.overlay` permission), roll together with others
+(`withOwnAnimationGroup`), and be reserved: `withDrawRefs(List.of(userId))` lets only the bot and those
+people draw on it, and an empty list only the bot. **Every put sets `drawRefs` and `modRefs`**, so a put
+without them makes a reserved layer public again.
 
 What the platform guarantees, and what it asks:
 
@@ -305,6 +424,34 @@ What the platform guarantees, and what it asks:
 A bot that restarted can find what it drew: `state.ownLayers()`, `state.ownFrames()` and
 `state.ownObjects()` key the bot's own things by its local IDs (other bots' local IDs are never
 shown).
+
+## Canvas areas
+
+So that two games do not draw over each other, bots can book parts of the canvas on a 12×12 grid. It is a
+gentleman's agreement: nothing is clipped or rejected.
+
+```java
+var claim = bot.claimArea("main", List.of(Area.TOP_LEFT, Area.TOP_RIGHT));   // the first one free
+if (claim.isGranted()) {
+    draw(claim.granted().toBounds());                                         // canvas coordinates
+}
+```
+
+A claim lasts half an hour unless a `ClaimAreaPayload` says otherwise, and ends with the drawing. See also
+`releaseArea` and `getClaimedAreas`.
+
+## Privacy policy
+
+The [Bot Terms](https://scribble.pub/docs/bot-terms) require a link to a privacy policy, which people see
+next to the bot's profile link. An AI bot also says who gets the messages, and people read that before
+agreeing to it:
+
+```java
+bot.setPrivacyPolicy(new PrivacyPolicyPayload("https://bots.example.com/privacy", "Anthropic", null, false));
+```
+
+Under Spring, `scribble.privacy-policy.*` does this at startup. Each call replaces the whole declaration,
+and an empty URL removes it.
 
 ## Plain text
 
@@ -335,6 +482,22 @@ TOKEN=$(cat scribble_token.txt); BODY='{"trigger":{"type":"chat.addressed","room
 ./gradlew build                 # compile + test both modules
 ./gradlew publishToMavenLocal   # into ~/.m2, for trying it in another project
 ```
+
+## Upgrading to 0.9.0
+
+From 0.5.0, covering upstream 0.6.0 to 0.9.0. A bot left on 0.5.0 keeps working, as the platform still
+accepts `chat.addMessage`; what changes when you upgrade:
+
+| Before | Now |
+| --- | --- |
+| `new AddMessage(…)`, `Action.addMessage(…)` | `new PutMessage(…)`, `Action.putMessage(…)`. The old ones still work, deprecated. |
+| `Addressed.say` / `replyWith` / `replyQuoting` return `AddMessage` | they return `PutMessage` |
+| the SDK sends `chat.addMessage` | it sends `chat.putMessage`, which needs a server on 0.7.0 or later |
+| `scribble.always-answer` apologises for any failed trigger | only for `chat.addressed`; the others answer 500 |
+| an exhaustive `switch` over `Trigger`, `Action`, `RoomMessage` or `AnimationMode` | has new cases to cover |
+
+**Whatever version you are on, the platform changed `localId`.** Sending one again used to be dropped and
+now edits the message — so a retry must send the same text, and a counter must not start over.
 
 ## Upgrading to 0.4.0
 

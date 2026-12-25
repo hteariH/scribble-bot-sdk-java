@@ -1,6 +1,7 @@
 package io.github.htearih.scribble.bot.spring;
 
 import io.github.htearih.scribble.bot.ScribblePubBot;
+import io.github.htearih.scribble.bot.model.PrivacyPolicyPayload;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -46,12 +47,67 @@ public class ScribbleProperties {
     private boolean replyInThread = false;
 
     /**
-     * Answer a failed handler with {@link Messages#getError()} and HTTP 200 instead of a 500. There
-     * is no outbound API to apologise on later, so by default the room still gets a line.
+     * Answer a failed handler with {@link Messages#getError()} and HTTP 200 instead of a 500, so the person
+     * who wrote to the bot still gets a line. Only for {@code chat.addressed}: nobody is waiting for the
+     * answer to the other triggers, and a 500 makes the platform send a {@code chat.playerMessages} again.
      */
     private boolean alwaysAnswer = true;
 
     private final Messages messages = new Messages();
+
+    private final PrivacyPolicy privacyPolicy = new PrivacyPolicy();
+
+    /** What people are told about the bot's handling of their messages; sent to the platform at startup. */
+    public static class PrivacyPolicy {
+
+        /** The https URL of the bot's privacy policy. Nothing is sent while it is empty. */
+        private String url = "";
+
+        /** For an AI bot: the AI provider's name, as people should read it. */
+        private String aiProvider;
+
+        /** For an AI bot: true when you run the model yourself. Not with ai-provider. */
+        private Boolean ownModel;
+
+        /** For an AI bot: whether messages may be used to train AI, by you or your provider. */
+        private Boolean trainsOnMessages;
+
+        PrivacyPolicyPayload toPayload() {
+            return new PrivacyPolicyPayload(url, aiProvider, ownModel, trainsOnMessages);
+        }
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        public String getAiProvider() {
+            return aiProvider;
+        }
+
+        public void setAiProvider(String aiProvider) {
+            this.aiProvider = aiProvider;
+        }
+
+        public Boolean getOwnModel() {
+            return ownModel;
+        }
+
+        public void setOwnModel(Boolean ownModel) {
+            this.ownModel = ownModel;
+        }
+
+        public Boolean getTrainsOnMessages() {
+            return trainsOnMessages;
+        }
+
+        public void setTrainsOnMessages(Boolean trainsOnMessages) {
+            this.trainsOnMessages = trainsOnMessages;
+        }
+    }
 
     /** Lines the starter posts when the handler could not. */
     public static class Messages {
@@ -165,6 +221,10 @@ public class ScribbleProperties {
 
     public void setAlwaysAnswer(boolean alwaysAnswer) {
         this.alwaysAnswer = alwaysAnswer;
+    }
+
+    public PrivacyPolicy getPrivacyPolicy() {
+        return privacyPolicy;
     }
 
     public Messages getMessages() {

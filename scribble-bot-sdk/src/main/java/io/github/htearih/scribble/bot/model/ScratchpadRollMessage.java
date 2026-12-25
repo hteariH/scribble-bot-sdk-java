@@ -5,8 +5,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 /**
  * The room's last dice roll, which people make with {@code /roll} in the chat.
  *
- * <p>Every layer in {@link AnimationMode#ROLL} mode shows the frame at
- * {@code frames[floor(roll * frames.size())]}. In a state snapshot it comes after
+ * <p>Layers in {@link AnimationMode#ROLL} mode carry their own
+ * {@link ScratchpadLayerMessage#playhead()}, as groups of them roll apart; this is the fallback for one
+ * that does not. In a state snapshot it comes after
  * {@link ScratchpadSetLayerOrderMessage}.
  *
  * @param type        always {@value #TYPE}
