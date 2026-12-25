@@ -63,14 +63,32 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
 
-      - name: Upload to Maven Central
+      # AUTOMATIC: Central publishes the bundle by itself once it validates, and that cannot be undone.
+      # The upload only queues it, so wait for the verdict: a rejected bundle must fail this job.
+      - name: Publish to Maven Central
         if: env.TARGET == 'both' || env.TARGET == 'maven-central'
         run: |
+          API=https://central.sonatype.com/api/v1/publisher
           AUTH=$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 -w0)
-          curl --fail-with-body -X POST \
+          ID=$(curl -sS --fail-with-body -X POST \
             -H "Authorization: Bearer $AUTH" \
             -F bundle=@build/central-bundle.zip \
-            "https://central.sonatype.com/api/v1/publisher/upload?name=${GITHUB_REPOSITORY##*/}-${GITHUB_REF_NAME}&publishingType=USER_MANAGED"
+            "$API/upload?name=${GITHUB_REPOSITORY##*/}-${GITHUB_REF_NAME}&publishingType=AUTOMATIC") \
+            || { echo "::error::upload failed: $ID"; exit 1; }
+          echo "deployment $ID"
+          for _ in $(seq 60); do
+            STATUS=$(curl -sS --fail-with-body -X POST -H "Authorization: Bearer $AUTH" "$API/status?id=$ID") || STATUS='{}'
+            STATE=$(jq -r '.deploymentState // "UNKNOWN"' <<<"$STATUS" 2>/dev/null || echo UNKNOWN)
+            echo "$STATE"
+            case "$STATE" in
+              # Validated and on its way; reaching repo1.maven.org can take a while longer.
+              PUBLISHING|PUBLISHED) exit 0 ;;
+              FAILED) echo "::error::Central rejected the bundle: $(jq -c .errors <<<"$STATUS")"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::no verdict from Central in 10 minutes; see https://central.sonatype.com/publishing/deployments"
+          exit 1
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
