@@ -27,6 +27,14 @@ import java.util.Map;
  * @param localId           the {@link PutLayer#localId()} this bot gave the layer, or {@code null}
  * @param frameIdsByLocalId the global IDs of the layer's frames keyed by this bot's
  *                          {@link PutLayer#frameLocalIds()} for them, or {@code null}
+ * @param playhead          on {@link AnimationMode#MANUAL} and {@link AnimationMode#ROLL} layers, where the
+ *                          layer stands: it shows {@code frames[floor(playhead * frames.size())]}.
+ *                          {@code null} on others
+ * @param animationGroup    on {@link AnimationMode#ROLL} and {@link AnimationMode#RANDOM} layers, the group
+ *                          whose layers of the same mode stay in sync. {@code null} on others
+ * @param animationGroupLocalId this bot's own ID for that group, or {@code null}
+ * @param overlay           whether it is an overlay layer, kept above all the others; never {@code null}
+ * @param name              the name a bot gave the layer, or {@code null}
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ScratchpadLayerMessage(
@@ -36,7 +44,12 @@ public record ScratchpadLayerMessage(
         AnimationMode animationMode,
         long lastEventId,
         Long localId,
-        Map<Long, Long> frameIdsByLocalId)
+        Map<Long, Long> frameIdsByLocalId,
+        Double playhead,
+        Long animationGroup,
+        Long animationGroupLocalId,
+        Boolean overlay,
+        String name)
         implements RoomMessage {
 
     /** The wire discriminator for this message. */
@@ -46,6 +59,20 @@ public record ScratchpadLayerMessage(
         type = type == null ? TYPE : type;
         frames = frames == null ? List.of() : List.copyOf(frames);
         frameIdsByLocalId = frameIdsByLocalId == null ? null : Map.copyOf(frameIdsByLocalId);
+        overlay = Boolean.TRUE.equals(overlay);
+    }
+
+    /** A layer with none of what upstream added after 0.5.0. */
+    public ScratchpadLayerMessage(
+            String type,
+            long layerId,
+            List<Long> frames,
+            AnimationMode animationMode,
+            long lastEventId,
+            Long localId,
+            Map<Long, Long> frameIdsByLocalId) {
+        this(type, layerId, frames, animationMode, lastEventId, localId, frameIdsByLocalId,
+                null, null, null, null, null);
     }
 
     /** A sequential layer no bot claims as its own. */

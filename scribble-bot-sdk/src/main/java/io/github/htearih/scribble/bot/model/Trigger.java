@@ -10,6 +10,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
  * (Upstream 0.3.0 and earlier spelled it {@code trigger}; 0.4.0 removed that spelling outright, and
  * this port never carried it.)
  *
+ * <p>Every type modelled here also implements {@link TriggerContext}.
+ *
  * <p><strong>Unknown types are not an error.</strong> The platform is free to invent triggers this
  * SDK has never heard of, and a bot that answers those with a 400 looks broken from the outside.
  * Anything unrecognised deserialises to {@link UnsupportedTrigger} and is acknowledged with an
@@ -22,8 +24,20 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         property = "type",
         visible = true,
         defaultImpl = UnsupportedTrigger.class)
-@JsonSubTypes({@JsonSubTypes.Type(value = ChatAddressedTrigger.class, name = ChatAddressedTrigger.TYPE)})
-public sealed interface Trigger permits ChatAddressedTrigger, UnsupportedTrigger {
+@JsonSubTypes({
+    @JsonSubTypes.Type(value = ChatAddressedTrigger.class, name = ChatAddressedTrigger.TYPE),
+    @JsonSubTypes.Type(value = ButtonPressedTrigger.class, name = ButtonPressedTrigger.TYPE),
+    @JsonSubTypes.Type(value = SpResyncTrigger.class, name = SpResyncTrigger.TYPE),
+    @JsonSubTypes.Type(value = PlayerMessagesTrigger.class, name = PlayerMessagesTrigger.TYPE),
+    @JsonSubTypes.Type(value = GrantRevokedTrigger.class, name = GrantRevokedTrigger.TYPE)
+})
+public sealed interface Trigger
+        permits ChatAddressedTrigger,
+                ButtonPressedTrigger,
+                SpResyncTrigger,
+                PlayerMessagesTrigger,
+                GrantRevokedTrigger,
+                UnsupportedTrigger {
 
     /** The wire discriminator, e.g. {@code chat.addressed}. */
     String type();

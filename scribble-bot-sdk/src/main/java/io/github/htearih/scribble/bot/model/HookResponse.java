@@ -12,10 +12,10 @@ public record HookResponse(List<Action> actions) {
         actions = actions == null ? List.of() : List.copyOf(actions);
     }
 
-    /** A response with a single {@code addMessage}, or none at all when the text is blank. */
+    /** A response with a single {@link PutMessage}, or none at all when the text is blank. */
     public static HookResponse of(String text) {
         return text == null || text.isBlank()
                 ? new HookResponse(List.of())
-                : new HookResponse(List.of(Action.addMessage(text)));
+                : new HookResponse(List.of(Action.putMessage(text)));
     }
 }

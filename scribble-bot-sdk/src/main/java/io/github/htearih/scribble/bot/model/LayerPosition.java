@@ -10,7 +10,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * one keeps its place, so an update or a retry never moves it.
  *
  * <p>{@link At#ABOVE} and {@link At#BELOW} take exactly one of {@link #layerId()} or
- * {@link #layerLocalId()}; {@link At#TOP} and {@link At#BOTTOM} take neither. If the layer named is
+ * {@link #layerLocalId()}; {@link At#TOP}, {@link At#BOTTOM} and {@link At#OVERLAY} take neither. If the layer named is
  * not there, the new one goes on top.
  *
  * @param at           where, relative to all layers or to the one named
@@ -22,7 +22,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record LayerPosition(At at, Long layerId, Long layerLocalId) {
 
-    /** Above all other layers. */
+    /** Above all other ordinary layers, and below the overlay ones. */
     public static LayerPosition top() {
         return new LayerPosition(At.TOP, null, null);
     }
@@ -30,6 +30,14 @@ public record LayerPosition(At at, Long layerId, Long layerLocalId) {
     /** Below all other layers, the background one included. */
     public static LayerPosition bottom() {
         return new LayerPosition(At.BOTTOM, null, null);
+    }
+
+    /**
+     * On top of everything, as an overlay: nobody can put a layer above it, so people cannot draw over
+     * it. Needs the {@code sp.overlay} permission in the room; without it this is {@link #top()}.
+     */
+    public static LayerPosition overlay() {
+        return new LayerPosition(At.OVERLAY, null, null);
     }
 
     /** Right above the layer with the global ID {@code layerId}. */
@@ -56,6 +64,7 @@ public record LayerPosition(At at, Long layerId, Long layerLocalId) {
     public enum At {
         TOP("top"),
         BOTTOM("bottom"),
+        OVERLAY("overlay"),
         ABOVE("above"),
         BELOW("below");
 

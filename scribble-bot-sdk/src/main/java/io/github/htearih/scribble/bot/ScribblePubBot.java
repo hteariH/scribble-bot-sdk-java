@@ -2,12 +2,21 @@ package io.github.htearih.scribble.bot;
 
 import io.github.htearih.scribble.bot.json.Json;
 import io.github.htearih.scribble.bot.model.Action;
-import io.github.htearih.scribble.bot.model.AddMessage;
+import io.github.htearih.scribble.bot.model.Area;
+import io.github.htearih.scribble.bot.model.ButtonPressedTrigger;
 import io.github.htearih.scribble.bot.model.ChatAddressedTrigger;
+import io.github.htearih.scribble.bot.model.ClaimAreaPayload;
+import io.github.htearih.scribble.bot.model.ClaimAreaResponse;
+import io.github.htearih.scribble.bot.model.GrantRevokedTrigger;
 import io.github.htearih.scribble.bot.model.HookRequest;
 import io.github.htearih.scribble.bot.model.HookResponse;
+import io.github.htearih.scribble.bot.model.ListAreasResponse;
+import io.github.htearih.scribble.bot.model.PlayerMessagesTrigger;
+import io.github.htearih.scribble.bot.model.PrivacyPolicyPayload;
+import io.github.htearih.scribble.bot.model.PutMessage;
 import io.github.htearih.scribble.bot.model.RegisterWebhookPayload;
 import io.github.htearih.scribble.bot.model.ScratchpadStateResponse;
+import io.github.htearih.scribble.bot.model.SpResyncTrigger;
 import io.github.htearih.scribble.bot.model.Trigger;
 import io.github.htearih.scribble.bot.security.WebhookSignature;
 import io.github.htearih.scribble.bot.state.ScratchpadState;
@@ -27,7 +36,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,6 +74,9 @@ public final class ScribblePubBot {
     /** Where {@link #registerWebhook(String)} POSTs. */
     public static final String REGISTER_WEBHOOK_PATH = "/api/v0/bot/webhook/register";
 
+    /** Where {@link #setPrivacyPolicy(PrivacyPolicyPayload)} POSTs. */
+    public static final String PRIVACY_POLICY_PATH = "/api/v0/bot/privacy-policy";
+
     /** Where {@link #getLogoImage()} GETs. Not room-scoped, so it needs no room permissions. */
     public static final String LOGO_PATH = "/api/v0/logo";
 
@@ -73,7 +87,12 @@ public final class ScribblePubBot {
     public static final String UNSUPPORTED_EVENT = "unsupported";
 
     /** The trigger types this SDK version models; everything else is an {@code UnsupportedTrigger}. */
-    public static final List<String> SUPPORTED_TRIGGER_TYPES = List.of(ChatAddressedTrigger.TYPE);
+    public static final List<String> SUPPORTED_TRIGGER_TYPES = List.of(
+            ChatAddressedTrigger.TYPE,
+            ButtonPressedTrigger.TYPE,
+            SpResyncTrigger.TYPE,
+            PlayerMessagesTrigger.TYPE,
+            GrantRevokedTrigger.TYPE);
 
     /**
      * Pre-set production instances serving the most common public rooms, to avoid losing time on a
@@ -110,13 +129,17 @@ public final class ScribblePubBot {
     /**
      * Root instance lookup for rooms this bot has seen, keyed by lowercased room name. Avoids losing
      * time on a 307 redirect when a replica instance is hit. Updated on every {@link #handleHook}
-     * delivery and every {@link #sendActions} redirect.
+     * delivery and every redirect of a request that goes to the room's instance.
      */
     private final Map<String, String> roomInstanceMap;
 
     private volatile HookHandler hookHandler;
     private volatile HookHandler unsupportedHandler;
     private volatile ChatAddressedHandler chatAddressedHandler;
+    private volatile ButtonPressedHandler buttonPressedHandler;
+    private volatile SpResyncHandler spResyncHandler;
+    private volatile PlayerMessagesHandler playerMessagesHandler;
+    private volatile GrantRevokedHandler grantRevokedHandler;
 
     private ScribblePubBot(Builder builder) {
         this.token = Objects.requireNonNull(builder.token, "token is required");
@@ -155,15 +178,17 @@ public final class ScribblePubBot {
      * Parity with the TypeScript SDK's {@code bot.on(event, …)} for the events that take a whole
      * trigger: {@value #HOOK_EVENT} and {@value #UNSUPPORTED_EVENT}.
      *
-     * @see #onChatAddressed(ChatAddressedHandler) for {@code "chat.addressed"}, which is typed
+     * <p>The other events have typed methods of their own, such as
+     * {@link #onChatAddressed(ChatAddressedHandler)} for {@code "chat.addressed"}.
      */
     public ScribblePubBot on(String event, HookHandler handler) {
         return switch (event) {
             case HOOK_EVENT -> onHook(handler);
             case UNSUPPORTED_EVENT -> onUnsupported(handler);
-            case ChatAddressedTrigger.TYPE -> throw new IllegalArgumentException(
-                    "Use onChatAddressed(…) for '" + ChatAddressedTrigger.TYPE + "'; it receives a typed trigger");
-            default -> throw new IllegalArgumentException("Unknown event '" + event + "'");
+            default -> throw new IllegalArgumentException(
+                    SUPPORTED_TRIGGER_TYPES.contains(event)
+                            ? "Use the typed method for '" + event + "', such as onChatAddressed(…)"
+                            : "Unknown event '" + event + "'");
         };
     }
 
@@ -184,6 +209,36 @@ public final class ScribblePubBot {
      */
     public ScribblePubBot onChatAddressed(ChatAddressedHandler handler) {
         this.chatAddressedHandler = Objects.requireNonNull(handler, "handler is required");
+        return this;
+    }
+
+    /**
+     * Handles a press of one of the bot's buttons, wherever it was: its canvas menu, under one of its
+     * chat messages, or among its chat commands.
+     */
+    public ScribblePubBot onButtonPressed(ButtonPressedHandler handler) {
+        this.buttonPressedHandler = Objects.requireNonNull(handler, "handler is required");
+        return this;
+    }
+
+    /**
+     * Handles the canvas being replaced by another. Set the bot's menu from the trigger's
+     * {@code spMemory} again, and its chat commands if it has any.
+     */
+    public ScribblePubBot onSpResync(SpResyncHandler handler) {
+        this.spResyncHandler = Objects.requireNonNull(handler, "handler is required");
+        return this;
+    }
+
+    /** Handles the public chat messages of users who granted the bot {@code chat}. */
+    public ScribblePubBot onPlayerMessages(PlayerMessagesHandler handler) {
+        this.playerMessagesHandler = Objects.requireNonNull(handler, "handler is required");
+        return this;
+    }
+
+    /** Handles a grant that ended without the bot releasing it. */
+    public ScribblePubBot onGrantRevoked(GrantRevokedHandler handler) {
+        this.grantRevokedHandler = Objects.requireNonNull(handler, "handler is required");
         return this;
     }
 
@@ -215,7 +270,7 @@ public final class ScribblePubBot {
             if (reply == null || reply.isBlank()) {
                 return List.of();
             }
-            return List.of(replyInThread ? new AddMessage(reply).replyingTo(trigger.messageId()) : new AddMessage(reply));
+            return List.of(replyInThread ? new PutMessage(reply).replyingTo(trigger.messageId()) : new PutMessage(reply));
         });
     }
 
@@ -260,17 +315,14 @@ public final class ScribblePubBot {
         var trigger = request.trigger();
         roomInstanceMap.put(trigger.room().toLowerCase(Locale.ROOT), trigger.directUrl());
 
-        var chat = this.chatAddressedHandler;
-        var hook = this.hookHandler;
-        var unsupported = this.unsupportedHandler;
-        if (chat == null && hook == null && unsupported == null) {
+        if (!hasHandler()) {
             log.error("A scribble.pub delivery arrived but no handler is registered");
             return HookResult.failure(501, "no handler registered");
         }
 
         List<Action> actions;
         try {
-            actions = dispatch(trigger, chat, hook, unsupported);
+            actions = dispatch(trigger);
         } catch (RuntimeException exception) {
             log.error("Handler failed for scribble.pub room {}", trigger.room(), exception);
             return HookResult.failure(500, "handler failed");
@@ -279,7 +331,7 @@ public final class ScribblePubBot {
             return HookResult.ok(new HookResponse(List.of()));
         }
 
-        var errors = Validation.actions(actions);
+        var errors = Validation.actions(actions, json);
         HookResponse response = null;
         if (errors.isEmpty()) {
             // Only once the rest holds: a drawing-heavy reply is worth serialising twice, an invalid one is not.
@@ -297,18 +349,53 @@ public final class ScribblePubBot {
      * Picks the one handler that runs for this trigger. An unclaimed trigger is acknowledged with no
      * actions rather than treated as an error.
      */
-    private static List<Action> dispatch(
-            Trigger trigger, ChatAddressedHandler chat, HookHandler hook, HookHandler unsupported) {
-
-        if (trigger instanceof ChatAddressedTrigger addressed) {
-            if (chat != null) {
-                return chat.handle(addressed);
-            }
-            return hook == null ? List.of() : hook.handle(addressed);
+    private List<Action> dispatch(Trigger trigger) {
+        // A plain instanceof chain rather than a pattern switch: the SDK compiles against Java 17.
+        if (trigger instanceof ChatAddressedTrigger addressed && chatAddressedHandler != null) {
+            return chatAddressedHandler.handle(addressed);
+        }
+        if (trigger instanceof ButtonPressedTrigger pressed && buttonPressedHandler != null) {
+            return buttonPressedHandler.handle(pressed);
+        }
+        if (trigger instanceof SpResyncTrigger resync && spResyncHandler != null) {
+            return spResyncHandler.handle(resync);
+        }
+        if (trigger instanceof PlayerMessagesTrigger messages && playerMessagesHandler != null) {
+            return playerMessagesHandler.handle(messages);
+        }
+        if (trigger instanceof GrantRevokedTrigger revoked && grantRevokedHandler != null) {
+            return grantRevokedHandler.handle(revoked);
         }
         // Unknown triggers are dropped unless somebody asked to see them; they never reach "hook",
         // which is typed as something this SDK understands.
-        return unsupported == null ? List.of() : unsupported.handle(trigger);
+        var fallback = trigger.isSupported() ? hookHandler : unsupportedHandler;
+        return fallback == null ? List.of() : fallback.handle(trigger);
+    }
+
+    private boolean hasHandler() {
+        return Stream.of(
+                        hookHandler,
+                        unsupportedHandler,
+                        chatAddressedHandler,
+                        buttonPressedHandler,
+                        spResyncHandler,
+                        playerMessagesHandler,
+                        grantRevokedHandler)
+                .anyMatch(Objects::nonNull);
+    }
+
+    /**
+     * The type of the trigger in a delivery, or {@code null} if it cannot be read. For an HTTP layer that
+     * has to decide what a failed delivery deserves: a person who wrote to the bot is waiting for a line,
+     * and nobody is waiting for the answer to a {@code sp.resync}. Verifies nothing.
+     */
+    public String triggerType(byte[] rawBody) {
+        try {
+            var request = json.read(rawBody, HookRequest.class);
+            return request == null || request.trigger() == null ? null : request.trigger().type();
+        } catch (RuntimeException exception) {
+            return null;
+        }
     }
 
     /** Serialises a {@link HookResult#body()} for writing to the response. */
@@ -344,29 +431,103 @@ public final class ScribblePubBot {
      * filled polygons or lines wider than 2.5); without it the platform answers 403 before anything
      * is drawn. Bot drawing does not count as activity, so it cannot keep a room from being cleared.
      *
+     * <p>With a {@code sp.setMemory} that names a {@code rev}, a memory that has changed since answers 409,
+     * whose {@link ScribblePubApiError#getBody()} has the current {@code spSession}, {@code spMemory} and
+     * {@code rev}, and none of the actions are applied.
+     *
      * @throws ScribblePubValidationError when {@code room} is blank or {@code actions} is invalid
      * @throws ScribblePubApiError        when the platform answers non-2xx
      */
     public void sendActions(String room, List<Action> actions) {
-        var key = requireRoom(room);
-        Validation.require("actions", Validation.actions(actions));
+        requireRoom(room);
+        Validation.require("actions", Validation.actions(actions, json));
         var body = json.write(new HookResponse(actions));
         Validation.require("actions", Validation.payloadSize(body.length));
 
-        var origin = roomInstanceMap.getOrDefault(key, baseUrl);
-        var path = "/api/v0/room/" + encodePathSegment(room) + "/actions";
-
-        var response = post("send actions", origin + path, body);
-
-        var servedBy = originOf(response.uri());
-        if (!servedBy.equalsIgnoreCase(origin)) {
-            roomInstanceMap.put(key, servedBy);
-        }
+        sendToRoomInstance("send actions", room, "/actions", request -> request
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)));
     }
 
     /** Posts a single message into {@code room}; shorthand for the common {@link #sendActions} call. */
     public void sendMessage(String room, String text) {
-        sendActions(room, List.of(new AddMessage(toRoomText(text))));
+        sendActions(room, List.of(new PutMessage(toRoomText(text))));
+    }
+
+    /** Sets the bot's privacy policy link, for a bot that uses no AI. An empty {@code url} removes it. */
+    public void setPrivacyPolicy(String url) {
+        setPrivacyPolicy(new PrivacyPolicyPayload(url));
+    }
+
+    /**
+     * Sets the link to the bot's privacy policy, which the
+     * <a href="https://scribble.pub/docs/bot-terms">Bot Terms</a> require and people see next to the bot's
+     * profile link. An AI bot also declares who runs its model and whether messages train it, which people
+     * read before agreeing to it. Each call replaces the whole declaration.
+     *
+     * @throws ScribblePubApiError        when the platform answers non-2xx
+     * @throws ScribblePubValidationError when the URL is neither empty nor absolute {@code https}, or the
+     *                                    declaration contradicts itself
+     */
+    public void setPrivacyPolicy(PrivacyPolicyPayload policy) {
+        Validation.require("privacy policy", Validation.privacyPolicy(policy));
+        post("set the privacy policy", baseUrl + PRIVACY_POLICY_PATH, policy);
+    }
+
+    // ---------------------------------------------------------------- canvas areas
+
+    /** {@link #claimArea(String, ClaimAreaPayload)} for the default half an hour, in whatever session. */
+    public ClaimAreaResponse claimArea(String room, List<Area> areas) {
+        return claimArea(room, new ClaimAreaPayload(areas, null, null));
+    }
+
+    /**
+     * Claims the first of the areas that no other bot holds, atomically. Claims are advisory — see
+     * {@link Area} — and end with the drawing session. Claiming again replaces the bot's own claim, or
+     * leaves it as it is if none of the new candidates fit.
+     *
+     * @throws ScribblePubValidationError when {@code room} is blank or the claim is invalid
+     * @throws ScribblePubApiError        when the platform answers non-2xx, e.g. 409 when the room is no
+     *                                    longer on {@link ClaimAreaPayload#session()}
+     */
+    public ClaimAreaResponse claimArea(String room, ClaimAreaPayload claim) {
+        requireRoom(room);
+        Validation.require("area claim", Validation.claimArea(claim));
+        var body = json.write(claim);
+        var response = sendToRoomInstance("claim an area", room, "/scratchpad/area", request -> request
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)));
+        return json.read(response.body().getBytes(StandardCharsets.UTF_8), ClaimAreaResponse.class);
+    }
+
+    /** Gives up the bot's area in {@code room}, in whatever session. */
+    public void releaseArea(String room) {
+        releaseArea(room, null);
+    }
+
+    /**
+     * Gives up the bot's area in {@code room}.
+     *
+     * @param session only if the room is still on this drawing session, or {@code null}
+     * @throws ScribblePubValidationError when {@code room} is blank
+     * @throws ScribblePubApiError        when the platform answers non-2xx
+     */
+    public void releaseArea(String room, Long session) {
+        requireRoom(room);
+        var path = "/scratchpad/area" + (session == null ? "" : "?session=" + session);
+        sendToRoomInstance("release the area", room, path, HttpRequest.Builder::DELETE);
+    }
+
+    /**
+     * Lists the areas bots hold in the room's current drawing session.
+     *
+     * @throws ScribblePubValidationError when {@code room} is blank
+     * @throws ScribblePubApiError        when the platform answers non-2xx
+     */
+    public ListAreasResponse getClaimedAreas(String room) {
+        requireRoom(room);
+        var response = sendToRoomInstance("get the claimed areas", room, "/scratchpad/areas", HttpRequest.Builder::GET);
+        return json.read(response.body().getBytes(StandardCharsets.UTF_8), ListAreasResponse.class);
     }
 
     // ---------------------------------------------------------------- scratchpad
@@ -477,18 +638,35 @@ public final class ScribblePubBot {
 
     // ---------------------------------------------------------------- transport
 
-    /** Issues an authenticated POST, turning any non-2xx answer into a {@link ScribblePubApiError}. */
-    private HttpResponse<String> post(String operation, String url, Object body) {
-        return post(operation, url, json.write(body));
+    /** Issues an authenticated POST of JSON, turning any non-2xx answer into a {@link ScribblePubApiError}. */
+    private void post(String operation, String url, Object body) {
+        var bytes = json.write(body);
+        request(operation, url, request -> request
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes)));
     }
 
-    private HttpResponse<String> post(String operation, String url, byte[] body) {
-        var request = HttpRequest.newBuilder(URI.create(url))
-                .header("Authorization", "Bearer " + token)
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
-                .timeout(requestTimeout)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+    /**
+     * Sends a request only the room's own instance serves: to the one in {@link #roomInstanceMap} if it
+     * is known, remembering whichever one a redirect led to.
+     */
+    private HttpResponse<String> sendToRoomInstance(
+            String operation, String room, String path, UnaryOperator<HttpRequest.Builder> method) {
+        var key = requireRoom(room);
+        var origin = roomInstanceMap.getOrDefault(key, baseUrl);
+        var response = request(operation, origin + "/api/v0/room/" + encodePathSegment(room) + path, method);
+        var servedBy = originOf(response.uri());
+        if (!servedBy.equalsIgnoreCase(origin)) {
+            roomInstanceMap.put(key, servedBy);
+        }
+        return response;
+    }
+
+    private HttpResponse<String> request(String operation, String url, UnaryOperator<HttpRequest.Builder> method) {
+        var request = method.apply(HttpRequest.newBuilder(URI.create(url))
+                        .header("Authorization", "Bearer " + token)
+                        .header("Accept", "application/json")
+                        .timeout(requestTimeout))
                 .build();
 
         var response = send(operation, url, request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

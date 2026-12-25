@@ -1,6 +1,7 @@
 package io.github.htearih.scribble.bot.state;
 
 import io.github.htearih.scribble.bot.model.AnimationMode;
+import io.github.htearih.scribble.bot.model.ScratchpadLayerMessage;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +21,11 @@ public final class ScratchpadLayer {
     private long lastEventId;
     private Long localId;
     private Map<Long, Long> frameIdsByLocalId;
+    private Double playhead;
+    private Long animationGroup;
+    private Long animationGroupLocalId;
+    private boolean overlay;
+    private String name;
 
     ScratchpadLayer(long layerId) {
         this.layerId = layerId;
@@ -64,17 +70,45 @@ public final class ScratchpadLayer {
         return frameIdsByLocalId;
     }
 
-    void update(
-            List<Long> frames,
-            AnimationMode animationMode,
-            long lastEventId,
-            Long localId,
-            Map<Long, Long> frameIdsByLocalId) {
-        this.frames = frames;
-        this.animationMode = animationMode;
-        this.lastEventId = lastEventId;
-        this.localId = localId;
-        this.frameIdsByLocalId = frameIdsByLocalId;
+    /**
+     * On manual and roll layers, where the layer stands: it shows
+     * {@code frames[floor(playhead * frames.size())]}. {@code null} on others.
+     */
+    public Double playhead() {
+        return playhead;
+    }
+
+    /** On roll and random layers, the group whose layers of the same mode stay in sync; {@code null} on others. */
+    public Long animationGroup() {
+        return animationGroup;
+    }
+
+    /** The bot's own ID for the {@link #animationGroup()}, or {@code null}. */
+    public Long animationGroupLocalId() {
+        return animationGroupLocalId;
+    }
+
+    /** Whether this is an overlay layer, kept above all the others. */
+    public boolean overlay() {
+        return overlay;
+    }
+
+    /** The name a bot gave this layer, or {@code null}. */
+    public String name() {
+        return name;
+    }
+
+    void update(ScratchpadLayerMessage message) {
+        this.frames = message.frames();
+        this.animationMode = message.animationMode();
+        this.lastEventId = message.lastEventId();
+        this.localId = message.localId();
+        this.frameIdsByLocalId = message.frameIdsByLocalId();
+        this.playhead = message.playhead();
+        this.animationGroup = message.animationGroup();
+        this.animationGroupLocalId = message.animationGroupLocalId();
+        this.overlay = message.overlay();
+        this.name = message.name();
     }
 
     @Override

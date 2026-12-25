@@ -8,13 +8,18 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 /**
  * Posts a message into the room as the bot, optionally as a reply to another message.
  *
+ * <p>Kept for bots written against 0.6.0 and earlier: the platform treats it as the same action as
+ * {@link PutMessage}, which has everything this one does and more.
+ *
  * <p>{@code type} is not a record component, so it is pinned as a property explicitly — Jackson
  * derives record properties from the canonical constructor and would otherwise drop it.
  *
  * @param text    what to post
  * @param localId this bot's own ID for the message, or {@code null} — see {@link #localId()}
  * @param replyTo the message this one replies to, or {@code null} to post a standalone message
+ * @deprecated use {@link PutMessage}
  */
+@Deprecated(since = "0.9.0")
 @JsonPropertyOrder({"type", "text", "localId", "replyTo"})
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -24,10 +29,9 @@ public record AddMessage(String text, Long localId, OutboundReplyTarget replyTo)
     public static final String TYPE = "chat.addMessage";
 
     /**
-     * The largest value a {@link #localId()} may carry: 2^53-1, the platform's cap for JavaScript
-     * interoperability. A larger one is rejected rather than silently rounded.
+     * The largest value a {@link #localId()} may carry. See {@link Action#MAX_LOCAL_ID}.
      */
-    public static final long MAX_LOCAL_ID = 9007199254740991L;
+    public static final long MAX_LOCAL_ID = Action.MAX_LOCAL_ID;
 
     /** A plain message with no local ID and no reply target. */
     public AddMessage(String text) {
@@ -35,7 +39,7 @@ public record AddMessage(String text, Long localId, OutboundReplyTarget replyTo)
     }
 
     public AddMessage {
-        // 0 is the wire's "no local ID", and the platform never deduplicates it. Normalising it to
+        // 0 is the wire's "no local ID", and the platform always posts it as new. Normalising it to
         // null here keeps `localId()` honest and keeps the zero off the wire entirely.
         localId = localId != null && localId == 0L ? null : localId;
     }
@@ -53,11 +57,11 @@ public record AddMessage(String text, Long localId, OutboundReplyTarget replyTo)
      * lets the bot recognise replies to itself and look the message up in its own storage without
      * ever fetching room-global IDs.
      *
-     * <p>It also serves as an idempotency key: re-sending the same {@code localId} into the same
-     * room drops the duplicate instead of posting twice, as long as the original still exists (chat
-     * messages expire after about two days).
+     * <p>Sending the same {@code localId} into the same room again <em>edits</em> the message instead of
+     * posting twice, as long as it still exists — see {@link PutMessage#localId()}. (Up to upstream
+     * 0.6.0 the duplicate was dropped.)
      *
-     * <p>{@code null} means no local ID, and nothing without one is ever deduplicated. A persistent
+     * <p>{@code null} means no local ID, and a message without one is always posted as new. A persistent
      * counter is the sound choice; a single-instance, memory-only bot can get away with the current
      * epoch milliseconds.
      */

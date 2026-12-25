@@ -4,6 +4,7 @@ import io.github.htearih.scribble.bot.model.AnimationMode;
 import io.github.htearih.scribble.bot.model.RoomMessage;
 import io.github.htearih.scribble.bot.model.ScratchpadLastEventIdMessage;
 import io.github.htearih.scribble.bot.model.ScratchpadLayerMessage;
+import io.github.htearih.scribble.bot.model.ScratchpadMemoryMessage;
 import io.github.htearih.scribble.bot.model.ScratchpadObjectMessage;
 import io.github.htearih.scribble.bot.model.ScratchpadRollMessage;
 import io.github.htearih.scribble.bot.model.ScratchpadSessionMetaMessage;
@@ -16,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import tools.jackson.databind.JsonNode;
 
 /**
  * The drawing surface of a scribble.pub room, rebuilt from the {@code sp.*} messages that describe
@@ -61,6 +63,8 @@ public final class ScratchpadState {
         private final Map<Long, ScratchpadFrame> ownFrames = new LinkedHashMap<>();
         private final Map<Long, ScratchpadObjectMessage> ownObjects = new LinkedHashMap<>();
         private long lastEventId = -1;
+        private JsonNode memory;
+        private long memoryRev;
     }
 
     private DrawingSession session = new DrawingSession();
@@ -121,10 +125,13 @@ public final class ScratchpadState {
      * <ul>
      *   <li><strong>{@link AnimationMode#SEQUENTIAL}:</strong> the frames loop on a clock shared by
      *       all viewers, so this is the frame everyone sees.
-     *   <li><strong>{@link AnimationMode#ROLL}:</strong> the frame selected by the last dice roll,
-     *       the same for everyone.
+     *   <li><strong>{@link AnimationMode#ROLL}:</strong> the frame selected by the last dice roll of
+     *       its group, the same for everyone.
      *   <li><strong>{@link AnimationMode#RANDOM}:</strong> every viewer sees random frames of their
-     *       own; {@code random} picks one. Viewers use the same number for all layers at a time.
+     *       own; {@code random} picks one. Viewers use the same number for layers in the same
+     *       {@link ScratchpadLayer#animationGroup()}, and independent ones across groups.
+     *   <li><strong>{@link AnimationMode#MANUAL}:</strong> the frame its playhead stands on, the same
+     *       for everyone.
      * </ul>
      *
      * @param layerId    the layer to look at
@@ -140,10 +147,14 @@ public final class ScratchpadState {
         var frames = layer.frames();
         var count = frames.size();
         if (layer.animationMode() == AnimationMode.ROLL) {
-            return frames.get(Math.min((int) Math.floor(session.roll * count), count - 1));
+            // Groups of layers roll apart, so each has its own; a state older than that has only the room's.
+            return frameAt(frames, layer.playhead() == null ? session.roll : layer.playhead());
+        }
+        if (layer.animationMode() == AnimationMode.MANUAL) {
+            return frameAt(frames, layer.playhead() == null ? 0 : layer.playhead());
         }
         if (layer.animationMode() == AnimationMode.RANDOM) {
-            return frames.get(Math.min((int) Math.floor(random * count), count - 1));
+            return frameAt(frames, random);
         }
         // Sequential, and any mode this version does not know, as upstream plays it.
         var meta = session.meta;
@@ -152,6 +163,10 @@ public final class ScratchpadState {
                 : meta.animationTickMs();
         var tick = Math.floorMod(Math.floorDiv(timeMillis, tickMs), ANIMATION_PERIOD_MS / tickMs);
         return frames.get((int) (tick % count));
+    }
+
+    private static Long frameAt(List<Long> frames, double playhead) {
+        return frames.get(Math.min((int) Math.floor(playhead * frames.size()), frames.size() - 1));
     }
 
     /**
@@ -170,6 +185,22 @@ public final class ScratchpadState {
     /** The bot's own objects, keyed by the local ID it gave them. */
     public Map<Long, ScratchpadObjectMessage> ownObjects() {
         return Collections.unmodifiableMap(session.ownObjects);
+    }
+
+    /**
+     * What the bot remembers about this canvas ({@link io.github.htearih.scribble.bot.model.SetMemory}), or
+     * {@code null} if nothing.
+     */
+    public JsonNode memory() {
+        return session.memory;
+    }
+
+    /**
+     * The revision of {@link #memory()}, 0 if the bot has written none. Give it to
+     * {@link io.github.htearih.scribble.bot.model.SetMemory#withRev} to write only if nothing changed since.
+     */
+    public long memoryRev() {
+        return session.memoryRev;
     }
 
     /**
@@ -216,6 +247,9 @@ public final class ScratchpadState {
             applyObject(object);
         } else if (message instanceof ScratchpadLastEventIdMessage last) {
             trackEventId(last.lastEventId());
+        } else if (message instanceof ScratchpadMemoryMessage memory) {
+            session.memory = memory.memory();
+            session.memoryRev = memory.rev();
         }
         // Anything else is a type this SDK version does not model. Ignoring it is the contract.
     }
@@ -260,12 +294,7 @@ public final class ScratchpadState {
             layer = new ScratchpadLayer(message.layerId());
             session.layers.put(message.layerId(), layer);
         }
-        layer.update(
-                message.frames(),
-                message.animationMode(),
-                message.lastEventId(),
-                message.localId(),
-                message.frameIdsByLocalId());
+        layer.update(message);
         if (layer.localId() != null) {
             session.ownLayers.put(layer.localId(), layer);
         }

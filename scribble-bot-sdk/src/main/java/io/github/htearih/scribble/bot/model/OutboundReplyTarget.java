@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.htearih.scribble.bot.text.Runes;
 
 /**
- * The message an outbound {@link AddMessage} replies to, and which part of it to quote.
+ * The message an outbound {@link PutMessage} replies to, and which part of it to quote.
  *
  * <p>Give exactly one of {@link #messageId()} or {@link #localId()} — the platform rejects both
  * together, and so does this SDK before the request goes out.
@@ -21,7 +21,7 @@ import io.github.htearih.scribble.bot.text.Runes;
  *
  * @param messageId   the room-global ID of the message to reply to, or {@code null} when replying by
  *                    {@code localId}
- * @param localId     the {@link AddMessage#localId()} of one of this bot's own earlier messages, or
+ * @param localId     the {@link PutMessage#localId()} of one of this bot's own earlier messages, or
  *                    {@code null} when replying by {@code messageId}
  * @param quoteStart  the rune offset in the target where the quoted fragment starts, or {@code null}
  * @param quoteLength the length of the quoted fragment in runes, or {@code null}
@@ -35,7 +35,7 @@ public record OutboundReplyTarget(Long messageId, Long localId, Integer quoteSta
         return new OutboundReplyTarget(messageId, null, null, null);
     }
 
-    /** Replies to one of this bot's own messages by its {@link AddMessage#localId()}, quoting nothing. */
+    /** Replies to one of this bot's own messages by its {@link PutMessage#localId()}, quoting nothing. */
     public static OutboundReplyTarget toLocal(long localId) {
         return new OutboundReplyTarget(null, localId, null, null);
     }
